@@ -1,51 +1,71 @@
+import logging
 import os
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import declarative_base
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise ValueError("DATABASE_URL environment variable is not set")
 
-print(DATABASE_URL)
-
-# pyrefly: ignore [bad-argument-type]
 engine = create_engine(DATABASE_URL)
 
-from sqlalchemy.orm import declarative_base
 Base = declarative_base()
 
+
 def init_db():
-    import logging
-    from sqlalchemy import text
-    logger = logging.getLogger(__name__)
     try:
         with engine.connect() as conn:
             # Create pgvector extension
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-            conn.commit()
-            
+
             # Create documents table
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS documents (
                     id SERIAL PRIMARY KEY,
                     filename VARCHAR(255) NOT NULL,
+                    size BIGINT DEFAULT 0,
+                    chunk_count INTEGER DEFAULT 0,
                     uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     status VARCHAR(50) DEFAULT 'processing'
                 );
             """))
-            conn.commit()
-            
+
+            # Ensure columns exist on databases created with the older schema
+            conn.execute(text("""
+                ALTER TABLE documents
+                ADD COLUMN IF NOT EXISTS size BIGINT DEFAULT 0;
+            """))
+            conn.execute(text("""
+                ALTER TABLE documents
+                ADD COLUMN IF NOT EXISTS chunk_count INTEGER DEFAULT 0;
+            """))
+
             # Create document_chunks table
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS document_chunks (
                     id SERIAL PRIMARY KEY,
+                    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+                    source VARCHAR(255),
                     content TEXT NOT NULL,
                     embedding vector(384) NOT NULL
                 );
             """))
-            conn.commit()
-            
+
+            conn.execute(text("""
+                ALTER TABLE document_chunks
+                ADD COLUMN IF NOT EXISTS document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE;
+            """))
+            conn.execute(text("""
+                ALTER TABLE document_chunks
+                ADD COLUMN IF NOT EXISTS source VARCHAR(255);
+            """))
+
             # Create chat_memory table
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS chat_memory (
@@ -56,7 +76,21 @@ def init_db():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
             """))
+
+            # Create agent_runs table
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS agent_runs (
+                    id SERIAL PRIMARY KEY,
+                    query TEXT NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'running',
+                    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    duration_ms INTEGER,
+                    stages JSONB DEFAULT '[]'::jsonb
+                );
+            """))
+
             conn.commit()
-            print("🎉 Database tables initialized successfully")
+            logger.info("Database tables initialized successfully")
     except Exception as e:
-        logger.error(f"⚠️ Database initialization failed: {e}")
+        logger.error(f"Database initialization failed: {e}")
+
