@@ -1,15 +1,33 @@
-from app.rag.retriever import retrieve_chunks
+import time
 
-def retriever_agent(state):
+from app.agents.state import AgentState
+from app.rag.retriever import format_chunks, retrieve_chunks
 
-    query = state["query"]
 
-    results = retrieve_chunks(query)
+def retriever_agent(state: AgentState) -> AgentState:
+    t0 = time.perf_counter()
+    stages = list(state.get("stages", []))
 
-    contexts = [row[0] for row in results]
+    try:
+        results = retrieve_chunks(state["query"])
+        chunks = format_chunks(results)
+        state["chunks"] = chunks
+        state["context"] = "\n\n".join(c["content"] for c in chunks)
+        stages.append({
+            "name": "Retriever",
+            "status": "completed",
+            "duration": int((time.perf_counter() - t0) * 1000),
+            "details": f"Retrieved {len(chunks)} relevant chunks",
+        })
+    except Exception as e:
+        state["chunks"] = []
+        state["context"] = ""
+        stages.append({
+            "name": "Retriever",
+            "status": "error",
+            "duration": int((time.perf_counter() - t0) * 1000),
+            "details": str(e),
+        })
 
-    combined_context = "\n\n".join(contexts)
-
-    state["context"] = combined_context
-
+    state["stages"] = stages
     return state
