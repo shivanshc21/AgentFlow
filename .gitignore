@@ -26,6 +26,16 @@ __pycache__/
 .env
 .env.local
 
+# Node / Next.js
+node_modules/
+.next/
+
+# Runtime / Benchmark outputs
+backend/uploads/
+benchmarks/results_*.json
+*.log
+*.db
+
 # OS
 .DS_Store
 Thumbs.db
