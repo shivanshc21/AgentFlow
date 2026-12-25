@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import { Analytics } from '@vercel/analytics/next'
 import { AppSidebar } from '@/components/app-sidebar'
+import { ChatHistoryProvider } from '@/components/chat-history-provider'
 import { ConnectionProvider } from '@/components/connection-provider'
 import { Toaster } from '@/components/ui/toaster'
 import './globals.css'
@@ -44,11 +45,13 @@ export default function RootLayout({
     <html lang="en" className={`dark bg-background ${geist.variable} ${geistMono.variable}`}>
       <body className="font-sans antialiased">
         <ConnectionProvider>
-          <div className="flex h-screen overflow-hidden">
-            <AppSidebar />
-            <main className="flex-1 overflow-hidden">{children}</main>
-          </div>
-          <Toaster />
+          <ChatHistoryProvider>
+            <div className="flex h-screen overflow-hidden">
+              <AppSidebar />
+              <main className="flex-1 overflow-hidden">{children}</main>
+            </div>
+            <Toaster />
+          </ChatHistoryProvider>
         </ConnectionProvider>
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>

@@ -5,6 +5,7 @@ import { ChatMessages, ChatMessageSkeleton } from './chat-message'
 import { ChatInput } from './chat-input'
 import { RetrievalPanel } from './retrieval-panel'
 import { AgentExecutionPanel } from './agent-execution-panel'
+import { useChatHistory } from '@/components/chat-history-provider'
 import { queryAgent, uploadDocument, WebSocketClient } from '@/services/api'
 import { loadSettings } from '@/lib/settings'
 import type { Message, RetrievedChunk, AgentStage, WebSocketStatus } from '@/types'
@@ -14,8 +15,6 @@ import { Sparkles, Wifi, WifiOff, PanelRightOpen } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
-const CHAT_STORAGE_KEY = 'agentflow_chat_history'
-
 const INITIAL_STAGES: AgentStage[] = [
   { name: 'Retriever', status: 'pending' },
   { name: 'Planner', status: 'pending' },
@@ -24,6 +23,14 @@ const INITIAL_STAGES: AgentStage[] = [
 ]
 
 export function ChatInterface() {
+  const {
+    activeConversationId,
+    activeConversation,
+    resetNonce,
+    isHydrated,
+    persistConversationMessages,
+  } = useChatHistory()
+
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [showWelcome, setShowWelcome] = useState(true)
@@ -34,40 +41,19 @@ export function ChatInterface() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocketClient | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
+  const currentConvIdRef = useRef<string | null>(null)
+  const hasInitializedRef = useRef(false)
+  const activeStreamConvIdRef = useRef<string | null>(null)
+  const messagesRef = useRef<Message[]>([])
   const { toast } = useToast()
 
-  // Load saved conversation when autoSave is enabled
   useEffect(() => {
-    if (!loadSettings().autoSave) return
-    try {
-      const raw = window.localStorage.getItem(CHAT_STORAGE_KEY)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as Array<Omit<Message, 'timestamp'> & { timestamp: string }>
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        setMessages(
-          parsed.map((m) => ({
-            ...m,
-            timestamp: new Date(m.timestamp),
-          }))
-        )
-        setShowWelcome(false)
-      }
-    } catch {
-      // Ignore malformed stored history
-    }
-  }, [])
-
-  // Persist conversation when autoSave is enabled
-  useEffect(() => {
-    if (!loadSettings().autoSave) return
-    try {
-      if (messages.length > 0) {
-        window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages))
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
+    messagesRef.current = messages
   }, [messages])
+
+  const resetAgentStages = useCallback(() => {
+    setAgentStages(INITIAL_STAGES.map((stage) => ({ ...stage })))
+  }, [])
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -114,6 +100,11 @@ export function ChatInterface() {
         chunks?: RetrievedChunk[]
       }
 
+      const streamConvId = activeStreamConvIdRef.current
+      if (!streamConvId || streamConvId !== currentConvIdRef.current) {
+        return
+      }
+
       if (wsData.type === 'stage' && wsData.stage) {
         updateAgentStage(wsData.stage, wsData.status ?? 'running', wsData.duration)
       } else if (wsData.type === 'chunks' && wsData.chunks) {
@@ -122,31 +113,34 @@ export function ChatInterface() {
           setShowRetrieval(true)
         }
       } else if (wsData.type === 'plan' && wsData.content) {
-        setMessages((prev) => {
-          const last = prev[prev.length - 1]
-          if (last && last.role === 'assistant') {
-            return [...prev.slice(0, -1), { ...last, plan: wsData.content }]
-          }
-          return prev
-        })
+        const prev = messagesRef.current
+        const last = prev[prev.length - 1]
+        if (last && last.role === 'assistant') {
+          const next = [...prev.slice(0, -1), { ...last, plan: wsData.content }]
+          messagesRef.current = next
+          setMessages(next)
+          persistConversationMessages(streamConvId, next)
+        }
       } else if (wsData.type === 'critique' && wsData.content) {
-        setMessages((prev) => {
-          const last = prev[prev.length - 1]
-          if (last && last.role === 'assistant') {
-            return [...prev.slice(0, -1), { ...last, critique: wsData.content }]
-          }
-          return prev
-        })
+        const prev = messagesRef.current
+        const last = prev[prev.length - 1]
+        if (last && last.role === 'assistant') {
+          const next = [...prev.slice(0, -1), { ...last, critique: wsData.content }]
+          messagesRef.current = next
+          setMessages(next)
+          persistConversationMessages(streamConvId, next)
+        }
       } else if (wsData.type === 'stream' && wsData.content) {
-        setMessages((prev) => {
-          const last = prev[prev.length - 1]
-          if (last && last.role === 'assistant') {
-            return [
-              ...prev.slice(0, -1),
-              { ...last, content: last.content + wsData.content },
-            ]
-          }
-          return [
+        const prev = messagesRef.current
+        const last = prev[prev.length - 1]
+        let next: Message[]
+        if (last && last.role === 'assistant') {
+          next = [
+            ...prev.slice(0, -1),
+            { ...last, content: last.content + wsData.content },
+          ]
+        } else {
+          next = [
             ...prev,
             {
               id: `${Date.now()}-assistant`,
@@ -155,7 +149,10 @@ export function ChatInterface() {
               timestamp: new Date(),
             },
           ]
-        })
+        }
+        messagesRef.current = next
+        setMessages(next)
+        persistConversationMessages(streamConvId, next)
       } else if (wsData.type === 'error') {
         if (loadSettings().notifications) {
           toast({
@@ -164,15 +161,17 @@ export function ChatInterface() {
             variant: 'destructive',
           })
         }
+        activeStreamConvIdRef.current = null
         setIsLoading(false)
       } else if (wsData.type === 'end') {
+        activeStreamConvIdRef.current = null
         setIsLoading(false)
       }
     }
 
     client.connect()
     wsRef.current = client
-  }, [toast, updateAgentStage])
+  }, [persistConversationMessages, toast, updateAgentStage])
 
   useEffect(() => {
     connectWebSocket()
@@ -189,15 +188,48 @@ export function ChatInterface() {
     }
   }, [connectWebSocket])
 
-  const resetAgentStages = () => {
-    setAgentStages(INITIAL_STAGES.map((stage) => ({ ...stage })))
-  }
+  // Load initial active conversation once hydrated, and reset whenever New Chat or another chat is clicked
+  useEffect(() => {
+    if (!isHydrated) return
+
+    // Cancel any running HTTP request or WebSocket stream when switching/resetting chats
+    if (hasInitializedRef.current) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+        abortControllerRef.current = null
+      }
+      if (activeStreamConvIdRef.current) {
+        activeStreamConvIdRef.current = null
+        connectWebSocket()
+      }
+      setIsLoading(false)
+      setRetrievedChunks([])
+      setShowRetrieval(false)
+      resetAgentStages()
+    }
+
+    hasInitializedRef.current = true
+    currentConvIdRef.current = activeConversationId
+
+    if (activeConversation && activeConversation.messages.length > 0) {
+      messagesRef.current = activeConversation.messages
+      setMessages(activeConversation.messages)
+      setShowWelcome(false)
+    } else {
+      messagesRef.current = []
+      setMessages([])
+      setShowWelcome(true)
+    }
+    // Intentionally sync on hydration and explicit New Chat / chat selection changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHydrated, resetNonce])
 
   const handleStop = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
     } else if (wsRef.current?.isOpen()) {
+      activeStreamConvIdRef.current = null
       connectWebSocket()
     }
     setIsLoading(false)
@@ -246,7 +278,12 @@ export function ChatInterface() {
       timestamp: new Date(),
     }
 
-    setMessages((prev) => [...prev, userMessage])
+    const baseMessages = [...messagesRef.current, userMessage]
+    const convId = persistConversationMessages(currentConvIdRef.current, baseMessages)
+    currentConvIdRef.current = convId
+
+    messagesRef.current = baseMessages
+    setMessages(baseMessages)
     setIsLoading(true)
 
     const settings = loadSettings()
@@ -259,13 +296,21 @@ export function ChatInterface() {
         content: '',
         timestamp: new Date(),
       }
-      setMessages((prev) => [...prev, assistantMessage])
+      const withPlaceholder = [...baseMessages, assistantMessage]
+      activeStreamConvIdRef.current = convId
+      messagesRef.current = withPlaceholder
+      setMessages(withPlaceholder)
+      persistConversationMessages(convId, withPlaceholder)
+
       const sent = wsRef.current.send({ query: content })
       if (sent) {
         return
       }
       // Fall through to HTTP query if send failed
-      setMessages((prev) => prev.slice(0, -1))
+      activeStreamConvIdRef.current = null
+      messagesRef.current = baseMessages
+      setMessages(baseMessages)
+      persistConversationMessages(convId, baseMessages)
     }
 
     const controller = new AbortController()
@@ -273,6 +318,10 @@ export function ChatInterface() {
 
     try {
       const response = await queryAgent(content, controller.signal)
+
+      if (currentConvIdRef.current !== convId) {
+        return
+      }
 
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
@@ -283,7 +332,9 @@ export function ChatInterface() {
         critique: response.critique,
       }
 
-      setMessages((prev) => [...prev, assistantMessage])
+      const updatedMessages = [...baseMessages, assistantMessage]
+      setMessages(updatedMessages)
+      persistConversationMessages(convId, updatedMessages)
 
       if (response.chunks && response.chunks.length > 0) {
         setRetrievedChunks(response.chunks)
@@ -311,7 +362,9 @@ export function ChatInterface() {
       console.error('Query error:', error)
     } finally {
       abortControllerRef.current = null
-      setIsLoading(false)
+      if (currentConvIdRef.current === convId) {
+        setIsLoading(false)
+      }
     }
   }
 
@@ -321,8 +374,10 @@ export function ChatInterface() {
       <div className="flex flex-col flex-1 min-w-0">
         {/* Header */}
         <header className="flex items-center justify-between h-14 px-4 border-b border-border bg-background/50 backdrop-blur-sm">
-          <h1 className="text-sm font-medium">New Conversation</h1>
-          <div className="flex items-center gap-2">
+          <h1 className="text-sm font-medium truncate pr-4">
+            {activeConversation?.title || 'New Conversation'}
+          </h1>
+          <div className="flex items-center gap-2 flex-shrink-0">
             {retrievedChunks.length > 0 && !showRetrieval && (
               <Button
                 variant="ghost"

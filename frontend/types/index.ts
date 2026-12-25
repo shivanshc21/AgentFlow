@@ -7,6 +7,14 @@ export interface Message {
   critique?: string
 }
 
+export interface Conversation {
+  id: string
+  title: string
+  messages: Message[]
+  createdAt: Date
+  updatedAt: Date
+}
+
 export interface Document {
   id: string
   name: string
