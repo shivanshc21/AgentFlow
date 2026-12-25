@@ -1,4 +1,4 @@
-﻿"""
+r"""
 Benchmark B — Async Upload API Latency
 =======================================
 Measures HTTP response time for POST /api/upload (async, returns immediately

@@ -1,4 +1,4 @@
-﻿"""
+r"""
 Benchmark A — Document Processing Throughput
 =============================================
 Runs the REAL AgentFlow pipeline (parse -> chunk -> embed -> index) on the

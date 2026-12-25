@@ -1,4 +1,4 @@
-﻿"""
+r"""
 Benchmark D — pgvector Retrieval Latency
 ==========================================
 Measures embedding generation + pgvector cosine-distance retrieval
@@ -73,9 +73,9 @@ def check_index():
 def run_explain_analyze(embedding_str):
     sql = """
         EXPLAIN ANALYZE
-        SELECT content, embedding <-> CAST(:emb AS vector) AS distance
+        SELECT content, embedding <=> CAST(:emb AS vector) AS distance
         FROM document_chunks
-        ORDER BY embedding <-> CAST(:emb AS vector)
+        ORDER BY embedding <=> CAST(:emb AS vector)
         LIMIT 5
     """
     with engine.connect() as conn:
@@ -104,8 +104,8 @@ if __name__ == "__main__":
         emb = generate_embedding(q)
         emb_str = "[" + ",".join(map(str, emb)) + "]"
         sql = text("""
-            SELECT content, embedding <-> CAST(:emb AS vector) AS distance
-            FROM document_chunks ORDER BY embedding <-> CAST(:emb AS vector) LIMIT :k
+            SELECT content, embedding <=> CAST(:emb AS vector) AS distance
+            FROM document_chunks ORDER BY embedding <=> CAST(:emb AS vector) LIMIT :k
         """)
         with engine.connect() as conn:
             conn.execute(sql, {"emb": emb_str, "k": TOP_K}).fetchall()
@@ -132,8 +132,8 @@ if __name__ == "__main__":
             # Stage 2: pgvector retrieval
             emb_str = "[" + ",".join(map(str, emb)) + "]"
             sql = text("""
-                SELECT content, embedding <-> CAST(:emb AS vector) AS distance
-                FROM document_chunks ORDER BY embedding <-> CAST(:emb AS vector) LIMIT :k
+                SELECT content, embedding <=> CAST(:emb AS vector) AS distance
+                FROM document_chunks ORDER BY embedding <=> CAST(:emb AS vector) LIMIT :k
             """)
             t1 = time.perf_counter()
             with engine.connect() as conn:

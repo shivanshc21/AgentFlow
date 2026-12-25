@@ -1,4 +1,4 @@
-﻿"""
+r"""
 Benchmark E — RAG Retrieval Quality
 =====================================
 Creates a small reproducible evaluation set from the documents already in the
@@ -50,9 +50,9 @@ def retrieve_ranked(query, limit=10):
     emb = generate_embedding(query)
     emb_str = "[" + ",".join(map(str, emb)) + "]"
     sql = text("""
-        SELECT id, content, embedding <-> CAST(:emb AS vector) AS distance
+        SELECT id, content, embedding <=> CAST(:emb AS vector) AS distance
         FROM document_chunks
-        ORDER BY embedding <-> CAST(:emb AS vector)
+        ORDER BY embedding <=> CAST(:emb AS vector)
         LIMIT :k
     """)
     with engine.connect() as conn:

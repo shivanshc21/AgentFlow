@@ -1,0 +1,7 @@
+project-includes = [
+    "**/*.py",
+]
+search-path = [
+    "../backend",
+]
+python-interpreter-path = "../venv/Scripts/python.exe"

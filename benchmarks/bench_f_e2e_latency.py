@@ -1,4 +1,4 @@
-﻿"""
+r"""
 Benchmark F — RAG End-to-End Latency (pipeline decomposition)
 ==============================================================
 Times each stage of the RAG pipeline separately:
@@ -93,12 +93,20 @@ if __name__ == "__main__":
 
             # Stage 1: query embedding
             t0 = time.perf_counter()
-            _ = generate_embedding(q)
+            query_emb = generate_embedding(q)
             embed_ms.append((time.perf_counter() - t0) * 1000)
 
-            # Stage 2: retrieval (re-uses generate_embedding internally; we time the whole call)
+            # Stage 2: pgvector retrieval (reuse embedding from Stage 1)
+            emb_str = "[" + ",".join(map(str, query_emb)) + "]"
+            sql = text("""
+                SELECT content, embedding <=> CAST(:emb AS vector) AS distance
+                FROM document_chunks
+                ORDER BY embedding <=> CAST(:emb AS vector)
+                LIMIT 5
+            """)
             t1 = time.perf_counter()
-            results = retrieve_chunks(q)
+            with engine.connect() as conn:
+                results = conn.execute(sql, {"emb": emb_str}).fetchall()
             retrieval_ms.append((time.perf_counter() - t1) * 1000)
 
             # Stage 3: prompt construction
