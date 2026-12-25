@@ -1,3 +1,4 @@
+from datetime import timezone
 from pathlib import Path
 import shutil
 
@@ -83,7 +84,11 @@ async def get_documents():
                 "filename": row.filename,
                 "size": int(row.size or 0),
                 "chunks": int(row.chunks or 0),
-                "uploaded_at": row.uploaded_at.isoformat() if row.uploaded_at else "",
+                "uploaded_at": (
+                    row.uploaded_at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+                    if row.uploaded_at and row.uploaded_at.tzinfo is None
+                    else (row.uploaded_at.isoformat() if row.uploaded_at else "")
+                ),
                 "status": row.status,
             }
             for row in result

@@ -7,6 +7,7 @@ from app.rag.embeddings import generate_embedding
 def retrieve_chunks(query: str, limit: int = 5):
     query_embedding = generate_embedding(query)
     embedding_str = "[" + ",".join(map(str, query_embedding)) + "]"
+    candidate_limit = max(limit * 4, limit)
 
     sql = text("""
         SELECT content,
@@ -15,7 +16,7 @@ def retrieve_chunks(query: str, limit: int = 5):
                COALESCE(source, 'Document') AS source
         FROM document_chunks
         ORDER BY embedding <=> CAST(:embedding AS vector)
-        LIMIT :limit
+        LIMIT :candidate_limit
     """)
 
     with engine.connect() as conn:
@@ -23,12 +24,24 @@ def retrieve_chunks(query: str, limit: int = 5):
             sql,
             {
                 "embedding": embedding_str,
-                "limit": limit,
+                "candidate_limit": candidate_limit,
             },
         )
         rows = results.fetchall()
 
-    return rows
+    # Deduplicate identical chunk texts so repeated uploads don't crowd out other chunks
+    unique_rows = []
+    seen: set[str] = set()
+    for row in rows:
+        key = row[0].strip()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_rows.append(row)
+        if len(unique_rows) >= limit:
+            break
+
+    return unique_rows
 
 
 def format_chunks(rows) -> list[dict]:

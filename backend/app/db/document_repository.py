@@ -1,8 +1,17 @@
 import json
+from datetime import timezone
 from typing import Optional
 
 from sqlalchemy import text
 from app.db.database import engine
+
+
+def _to_utc_iso(dt) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat().replace("+00:00", "Z")
 
 
 def save_document(filename: str, size: int = 0) -> int:
@@ -106,7 +115,7 @@ def get_agent_runs(limit: int = 25) -> list[dict]:
                 "id": str(row.id),
                 "query": row.query,
                 "status": row.status,
-                "started_at": row.started_at.isoformat() if row.started_at else None,
+                "started_at": _to_utc_iso(row.started_at),
                 "duration_ms": row.duration_ms,
                 "stages": stages,
             })
@@ -154,7 +163,7 @@ def get_dashboard_stats() -> dict:
         "recent_documents": [
             {
                 "filename": row.filename,
-                "uploaded_at": row.uploaded_at.isoformat() if row.uploaded_at else None,
+                "uploaded_at": _to_utc_iso(row.uploaded_at),
                 "status": row.status,
             }
             for row in recent_docs
@@ -162,7 +171,7 @@ def get_dashboard_stats() -> dict:
         "recent_queries": [
             {
                 "query": row.query,
-                "started_at": row.started_at.isoformat() if row.started_at else None,
+                "started_at": _to_utc_iso(row.started_at),
                 "status": row.status,
             }
             for row in recent_queries
