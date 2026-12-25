@@ -13,9 +13,12 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL environment variable is not set")
 
-# SQLAlchemy 2.x requires 'postgresql://' instead of legacy 'postgres://'
+# Normalize legacy 'postgres://' URLs and explicitly use the installed psycopg2 driver
+# (SQLAlchemy 2.1+ defaults bare 'postgresql://' to psycopg v3)
 if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
 
 engine = create_engine(DATABASE_URL)
 
