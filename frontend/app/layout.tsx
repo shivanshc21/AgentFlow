@@ -2,16 +2,16 @@ import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import { Analytics } from '@vercel/analytics/next'
 import { AppSidebar } from '@/components/app-sidebar'
+import { ConnectionProvider } from '@/components/connection-provider'
 import { Toaster } from '@/components/ui/toaster'
 import './globals.css'
 
-const _geist = Geist({ subsets: ['latin'] })
-const _geistMono = Geist_Mono({ subsets: ['latin'] })
+const geist = Geist({ subsets: ['latin'], variable: '--font-geist' })
+const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
   title: 'AgentFlow - AI Agent Infrastructure Platform',
   description: 'Modern AI agent infrastructure for document analysis and intelligent conversations',
-  generator: 'v0.app',
   icons: {
     icon: [
       {
@@ -41,13 +41,15 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className="dark bg-background">
+    <html lang="en" className={`dark bg-background ${geist.variable} ${geistMono.variable}`}>
       <body className="font-sans antialiased">
-        <div className="flex h-screen overflow-hidden">
-          <AppSidebar />
-          <main className="flex-1 overflow-hidden">{children}</main>
-        </div>
-        <Toaster />
+        <ConnectionProvider>
+          <div className="flex h-screen overflow-hidden">
+            <AppSidebar />
+            <main className="flex-1 overflow-hidden">{children}</main>
+          </div>
+          <Toaster />
+        </ConnectionProvider>
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>

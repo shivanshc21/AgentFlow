@@ -4,7 +4,6 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
 import {
-  MessageSquare,
   FileText,
   LayoutDashboard,
   Settings,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useConnection } from '@/components/connection-provider'
 import { useState } from 'react'
 
 const navigation = [
@@ -28,6 +28,7 @@ const navigation = [
 export function AppSidebar() {
   const pathname = usePathname()
   const [collapsed, setCollapsed] = useState(false)
+  const { backendOnline } = useConnection()
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -84,12 +85,19 @@ export function AppSidebar() {
           })}
         </nav>
 
-        {/* WebSocket Status */}
+        {/* Backend Status */}
         <div className="px-4 py-3 border-t border-sidebar-border">
           <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+            <div
+              className={cn(
+                'w-2 h-2 rounded-full',
+                backendOnline ? 'bg-accent animate-pulse' : 'bg-destructive'
+              )}
+            />
             {!collapsed && (
-              <span className="text-xs text-muted-foreground">Connected</span>
+              <span className="text-xs text-muted-foreground">
+                {backendOnline ? 'Connected' : 'Disconnected'}
+              </span>
             )}
           </div>
         </div>
