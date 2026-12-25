@@ -8,12 +8,11 @@ def planner_agent(state: AgentState) -> AgentState:
     t0 = time.perf_counter()
     stages = list(state.get("stages", []))
 
-    prompt = f"""
-Break this task into reasoning steps.
+    prompt = f"""Break this question into a concise, numbered plan (3–5 short steps).
+Use clean Markdown with **bold** step labels. Keep each step to one short sentence.
 
 Question:
-{state['query']}
-"""
+{state['query']}"""
 
     try:
         plan = generate(prompt)

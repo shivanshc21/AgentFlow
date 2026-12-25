@@ -24,17 +24,18 @@ def critic_agent(state: AgentState) -> AgentState:
         state["stages"] = stages
         return state
 
-    prompt = f"""
-Check whether this answer contains hallucinations.
+    prompt = f"""Evaluate whether the answer is fully supported by the context and free of hallucinations.
+
+Format your critique concisely in Markdown:
+- **Status:** `Supported` | `Partially Supported` | `Unsupported`
+- **Summary:** 1–2 short sentences
+- **Issues (if any):** bullet list of unsupported claims or missing details
 
 Context:
 {state['context']}
 
 Answer:
-{state['answer']}
-
-Critique briefly.
-"""
+{state['answer']}"""
 
     try:
         state["critique"] = generate(prompt)

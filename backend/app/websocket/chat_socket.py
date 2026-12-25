@@ -73,7 +73,11 @@ async def websocket_chat(websocket: WebSocket):
                 plan_text = ""
                 plan_error: str | None = None
                 try:
-                    plan_prompt = f"Break this task into reasoning steps.\n\nQuestion:\n{query}\n"
+                    plan_prompt = (
+                        "Break this question into a concise, numbered plan (3–5 short steps).\n"
+                        "Use clean Markdown with **bold** step labels. Keep each step to one short sentence.\n\n"
+                        f"Question:\n{query}\n"
+                    )
                     plan_text = await loop.run_in_executor(None, generate, plan_prompt, 2000)
                 except Exception as exc:
                     plan_error = str(exc)
@@ -97,10 +101,18 @@ async def websocket_chat(websocket: WebSocket):
                 await websocket.send_json({"type": "stage", "stage": "Writer", "status": "running"})
                 t_write = time.perf_counter()
                 writer_prompt = (
+                    "You are AgentFlow, a precise document assistant.\n"
+                    "Answer the user's question strictly using the provided context.\n\n"
+                    "Formatting guidelines:\n"
+                    "- Start with a concise 1–2 sentence direct answer.\n"
+                    "- Organize details using clean Markdown: short `###` headings for multi-part answers, "
+                    "bullet points with **bold labels**, and Markdown tables when comparing or listing structured fields.\n"
+                    "- Keep paragraphs short and scannable; avoid walls of text or unnecessary filler.\n"
+                    "- If the context does not contain the requested information, state clearly what is missing instead of guessing.\n\n"
                     f"Context:\n{context_text}\n\n"
                     f"Plan:\n{plan_text}\n\n"
                     f"Question:\n{query}\n\n"
-                    "Write final answer strictly grounded in the context.\n"
+                    "Final Answer:\n"
                 )
 
                 queue: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
@@ -167,10 +179,13 @@ async def websocket_chat(websocket: WebSocket):
                     critique_text = ""
                     try:
                         critic_prompt = (
-                            "Check whether this answer contains hallucinations.\n\n"
+                            "Evaluate whether the answer is fully supported by the context and free of hallucinations.\n\n"
+                            "Format your critique concisely in Markdown:\n"
+                            "- **Status:** `Supported` | `Partially Supported` | `Unsupported`\n"
+                            "- **Summary:** 1–2 short sentences\n"
+                            "- **Issues (if any):** bullet list of unsupported claims or missing details\n\n"
                             f"Context:\n{context_text}\n\n"
-                            f"Answer:\n{full_answer}\n\n"
-                            "Critique briefly.\n"
+                            f"Answer:\n{full_answer}\n"
                         )
                         critique_text = await loop.run_in_executor(None, generate, critic_prompt, 2000)
                     except Exception as exc:
