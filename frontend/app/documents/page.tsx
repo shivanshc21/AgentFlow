@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import { useToast } from '@/hooks/use-toast'
-import { uploadDocument, getDocuments } from '@/services/api'
+import { deleteDocument, getDocuments, uploadDocument } from '@/services/api'
+import { loadSettings } from '@/lib/settings'
 import type { Document } from '@/types'
 import { cn } from '@/lib/utils'
 
@@ -19,82 +20,46 @@ export default function DocumentsPage() {
   const [isLoading, setIsLoading] = useState(true)
   const { toast } = useToast()
 
-  // Load documents on page mount
-  useEffect(() => {
-    loadDocuments()
-  }, [])
-
- const loadDocuments = async () => {
-  try {
-    setIsLoading(true)
-
-    const docs = await getDocuments()
-
-    setDocuments(docs)
-  } catch (error) {
-    console.error('Failed to load documents:', error)
-
-    toast({
-      title: 'Failed to load documents',
-      description: 'Could not fetch documents from server.',
-      variant: 'destructive',
-    })
-  } finally {
-    setIsLoading(false)
-  }
-}
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragging(true)
-  }, [])
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragging(false)
-  }, [])
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      e.preventDefault()
-      setIsDragging(false)
-
-      const files = Array.from(e.dataTransfer.files).filter(
-        (file) => file.type === 'application/pdf'
-      )
-
-      if (files.length === 0) {
+  const loadDocuments = useCallback(async (showLoader = true) => {
+    try {
+      if (showLoader) setIsLoading(true)
+      const docs = await getDocuments()
+      setDocuments(docs)
+    } catch (error) {
+      console.error('Failed to load documents:', error)
+      if (showLoader && loadSettings().notifications) {
         toast({
-          title: 'Invalid file type',
-          description: 'Please upload PDF files only.',
+          title: 'Failed to load documents',
+          description: 'Could not fetch documents from server.',
           variant: 'destructive',
         })
-        return
       }
+    } finally {
+      if (showLoader) setIsLoading(false)
+    }
+  }, [toast])
 
-      for (const file of files) {
-        await uploadFile(file)
-      }
-    },
-    [toast]
-  )
+  // Load documents on page mount
+  useEffect(() => {
+    loadDocuments(true)
+  }, [loadDocuments])
 
-  const handleFileSelect = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files) return
+  // Poll backend while any document is still queued or processing
+  useEffect(() => {
+    const hasPending = documents.some(
+      (doc) => doc.status === 'queued' || doc.status === 'processing'
+    )
+    if (!hasPending) return
 
-      for (const file of Array.from(files)) {
-        await uploadFile(file)
-      }
+    const timer = setInterval(() => {
+      loadDocuments(false)
+    }, 3000)
 
-      e.target.value = ''
-    },
-    []
-  )
+    return () => clearInterval(timer)
+  }, [documents, loadDocuments])
 
-  const uploadFile = async (file: File) => {
-    const tempId = Date.now().toString()
+  const uploadFile = useCallback(async (file: File) => {
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const newDoc: Document = {
       id: tempId,
       name: file.name,
@@ -115,23 +80,27 @@ export default function DocumentsPage() {
         setUploadProgress((prev) => ({ ...prev, [tempId]: progress }))
       })
 
-      toast({
-        title: 'Upload successful',
-        description: `${file.name} has been processed.`,
-      })
+      if (loadSettings().notifications) {
+        toast({
+          title: 'Upload successful',
+          description: `${file.name} uploaded and queued for processing.`,
+        })
+      }
 
       // Refresh documents from backend
-      await loadDocuments()
+      await loadDocuments(false)
     } catch (error) {
       setDocuments((prev) =>
         prev.map((d) => (d.id === tempId ? { ...d, status: 'failed' } : d))
       )
 
-      toast({
-        title: 'Upload failed',
-        description: `Failed to upload ${file.name}. Please try again.`,
-        variant: 'destructive',
-      })
+      if (loadSettings().notifications) {
+        toast({
+          title: 'Upload failed',
+          description: `Failed to upload ${file.name}. Please try again.`,
+          variant: 'destructive',
+        })
+      }
       console.error('Upload error:', error)
     } finally {
       setUploadProgress((prev) => {
@@ -139,13 +108,90 @@ export default function DocumentsPage() {
         return rest
       })
     }
-  }
+  }, [loadDocuments, toast])
 
-  const removeDocument = (id: string) => {
-    setDocuments((prev) => prev.filter((d) => d.id !== id))
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(true)
+  }, [])
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(false)
+  }, [])
+
+  const handleDrop = useCallback(
+    async (e: React.DragEvent) => {
+      e.preventDefault()
+      setIsDragging(false)
+
+      const files = Array.from(e.dataTransfer.files).filter(
+        (file) =>
+          file.type === 'application/pdf' ||
+          file.name.toLowerCase().endsWith('.pdf')
+      )
+
+      if (files.length === 0) {
+        if (loadSettings().notifications) {
+          toast({
+            title: 'Invalid file type',
+            description: 'Please upload PDF files only.',
+            variant: 'destructive',
+          })
+        }
+        return
+      }
+
+      for (const file of files) {
+        await uploadFile(file)
+      }
+    },
+    [toast, uploadFile]
+  )
+
+  const handleFileSelect = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files
+      if (!files) return
+
+      for (const file of Array.from(files)) {
+        await uploadFile(file)
+      }
+
+      e.target.value = ''
+    },
+    [uploadFile]
+  )
+
+  const removeDocument = async (id: string) => {
+    if (id.startsWith('temp-')) {
+      setDocuments((prev) => prev.filter((d) => d.id !== id))
+      return
+    }
+
+    try {
+      await deleteDocument(id)
+      setDocuments((prev) => prev.filter((d) => d.id !== id))
+      if (loadSettings().notifications) {
+        toast({
+          title: 'Document deleted',
+          description: 'Document and its indexed chunks have been removed.',
+        })
+      }
+    } catch (error) {
+      console.error('Failed to delete document:', error)
+      if (loadSettings().notifications) {
+        toast({
+          title: 'Delete failed',
+          description: 'Could not delete document from server.',
+          variant: 'destructive',
+        })
+      }
+    }
   }
 
   const formatFileSize = (bytes: number) => {
+    if (bytes <= 0) return '—'
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -278,7 +324,7 @@ export default function DocumentsPage() {
                           <p className="text-sm font-medium truncate">{doc.name}</p>
                           <div className="flex items-center gap-2 text-xs text-muted-foreground">
                             <span>{formatFileSize(doc.size)}</span>
-                            {doc.chunks && (
+                            {typeof doc.chunks === 'number' && doc.chunks > 0 && (
                               <>
                                 <span>•</span>
                                 <span>{doc.chunks} chunks</span>

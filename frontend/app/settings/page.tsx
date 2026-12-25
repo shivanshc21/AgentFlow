@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Save, Moon, Sun, Bell, Globe, Database, Zap } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -9,22 +9,36 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/hooks/use-toast'
+import { useConnection } from '@/components/connection-provider'
+import {
+  DEFAULT_SETTINGS,
+  applyTheme,
+  getWsUrl,
+  loadSettings,
+  saveSettings,
+  type AppSettings,
+} from '@/lib/settings'
+import { cn } from '@/lib/utils'
 
 export default function SettingsPage() {
-  const [settings, setSettings] = useState({
-    apiUrl: 'http://127.0.0.1:8000',
-    darkMode: true,
-    notifications: true,
-    autoSave: true,
-    streamResponses: true,
-  })
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const { backendOnline, health, refresh } = useConnection()
   const { toast } = useToast()
 
-  const handleSave = () => {
-    toast({
-      title: 'Settings saved',
-      description: 'Your preferences have been updated.',
-    })
+  useEffect(() => {
+    setSettings(loadSettings())
+  }, [])
+
+  const handleSave = async () => {
+    const saved = saveSettings(settings)
+    setSettings(saved)
+    await refresh()
+    if (saved.notifications) {
+      toast({
+        title: 'Settings saved',
+        description: 'Your preferences have been updated.',
+      })
+    }
   }
 
   return (
@@ -79,16 +93,41 @@ export default function SettingsPage() {
 
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <Label>WebSocket Connection</Label>
+                    <Label>WebSocket Endpoint</Label>
                     <p className="text-xs text-muted-foreground">
-                      ws://127.0.0.1:8000/ws/chat
+                      {getWsUrl(settings.apiUrl, '/api/ws/chat')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-                    <span className="text-sm text-accent">Connected</span>
+                    <div
+                      className={cn(
+                        'w-2 h-2 rounded-full',
+                        backendOnline ? 'bg-accent animate-pulse' : 'bg-destructive'
+                      )}
+                    />
+                    <span
+                      className={cn(
+                        'text-sm',
+                        backendOnline ? 'text-accent' : 'text-destructive'
+                      )}
+                    >
+                      {backendOnline ? 'Connected' : 'Disconnected'}
+                    </span>
                   </div>
                 </div>
+
+                {health && (
+                  <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Database</span>
+                      <span className="font-medium capitalize">{health.database}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Gemini</span>
+                      <span className="font-medium capitalize">{health.gemini}</span>
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </motion.div>
@@ -121,9 +160,10 @@ export default function SettingsPage() {
                   </div>
                   <Switch
                     checked={settings.darkMode}
-                    onCheckedChange={(checked) =>
+                    onCheckedChange={(checked) => {
                       setSettings({ ...settings, darkMode: checked })
-                    }
+                      applyTheme(checked)
+                    }}
                   />
                 </div>
               </CardContent>
@@ -182,7 +222,7 @@ export default function SettingsPage() {
                   <div className="space-y-0.5">
                     <Label>Auto-save Conversations</Label>
                     <p className="text-xs text-muted-foreground">
-                      Automatically save chat history
+                      Automatically save chat history in this browser
                     </p>
                   </div>
                   <Switch
@@ -197,7 +237,7 @@ export default function SettingsPage() {
                   <div className="space-y-0.5">
                     <Label>Stream Responses</Label>
                     <p className="text-xs text-muted-foreground">
-                      Enable real-time response streaming
+                      Stream responses over WebSocket when connected
                     </p>
                   </div>
                   <Switch
@@ -233,7 +273,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Framework</span>
-                    <span className="font-medium">Next.js 15</span>
+                    <span className="font-medium">Next.js 16</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Backend</span>

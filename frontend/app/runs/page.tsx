@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Search,
@@ -12,26 +12,15 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
+  RefreshCw,
 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { getAgentRuns } from '@/services/api'
+import type { AgentRun } from '@/types'
 import { cn } from '@/lib/utils'
-
-interface AgentRun {
-  id: string
-  query: string
-  status: 'running' | 'completed' | 'failed'
-  startedAt: Date
-  duration?: number
-  stages: {
-    name: string
-    status: 'pending' | 'running' | 'completed' | 'error'
-    duration?: number
-    details?: string
-  }[]
-}
 
 const stageIcons = {
   Retriever: Search,
@@ -40,50 +29,31 @@ const stageIcons = {
   Critic: ShieldCheck,
 }
 
-const mockRuns: AgentRun[] = [
-  {
-    id: '1',
-    query: 'What are the key findings in the research paper?',
-    status: 'completed',
-    startedAt: new Date(Date.now() - 1000 * 60 * 5),
-    duration: 2340,
-    stages: [
-      { name: 'Retriever', status: 'completed', duration: 450, details: 'Retrieved 8 relevant chunks' },
-      { name: 'Planner', status: 'completed', duration: 320, details: 'Generated 3-step plan' },
-      { name: 'Writer', status: 'completed', duration: 1200, details: 'Generated 450 word response' },
-      { name: 'Critic', status: 'completed', duration: 370, details: 'Verified accuracy and coherence' },
-    ],
-  },
-  {
-    id: '2',
-    query: 'Summarize the quarterly revenue data',
-    status: 'running',
-    startedAt: new Date(),
-    stages: [
-      { name: 'Retriever', status: 'completed', duration: 380 },
-      { name: 'Planner', status: 'completed', duration: 290 },
-      { name: 'Writer', status: 'running' },
-      { name: 'Critic', status: 'pending' },
-    ],
-  },
-  {
-    id: '3',
-    query: 'Compare section 2 and section 4 findings',
-    status: 'failed',
-    startedAt: new Date(Date.now() - 1000 * 60 * 30),
-    duration: 890,
-    stages: [
-      { name: 'Retriever', status: 'completed', duration: 420 },
-      { name: 'Planner', status: 'error', details: 'Failed to generate plan - insufficient context' },
-      { name: 'Writer', status: 'pending' },
-      { name: 'Critic', status: 'pending' },
-    ],
-  },
-]
-
 export default function RunsPage() {
-  const [runs] = useState<AgentRun[]>(mockRuns)
-  const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set(['2']))
+  const [runs, setRuns] = useState<AgentRun[]>([])
+  const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set())
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState(false)
+
+  const loadRuns = useCallback(async () => {
+    try {
+      setIsLoading(true)
+      setError(false)
+      const data = await getAgentRuns()
+      setRuns(data)
+      if (data.length > 0) {
+        setExpandedRuns((prev) => (prev.size === 0 ? new Set([data[0].id]) : prev))
+      }
+    } catch {
+      setError(true)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadRuns()
+  }, [loadRuns])
 
   const toggleExpand = (id: string) => {
     setExpandedRuns((prev) => {
@@ -104,7 +74,7 @@ export default function RunsPage() {
       failed: { icon: XCircle, label: 'Failed', variant: 'destructive' as const, className: '' },
     }
 
-    const { icon: Icon, label, variant, className } = config[status]
+    const { icon: Icon, label, variant, className } = config[status] ?? config.failed
 
     return (
       <Badge variant={variant} className="gap-1">
@@ -138,6 +108,10 @@ export default function RunsPage() {
             {runs.filter((r) => r.status === 'running').length} running
           </Badge>
           <Badge variant="secondary">{runs.length} total</Badge>
+          <Button variant="ghost" size="sm" onClick={loadRuns} disabled={isLoading} className="gap-1.5">
+            <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
+            Refresh
+          </Button>
         </div>
       </header>
 
@@ -189,114 +163,136 @@ export default function RunsPage() {
             <CardDescription>Click on a run to view detailed execution info</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-3">
-              <AnimatePresence mode="popLayout">
-                {runs.map((run, index) => (
-                  <motion.div
-                    key={run.id}
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                  >
-                    <Collapsible
-                      open={expandedRuns.has(run.id)}
-                      onOpenChange={() => toggleExpand(run.id)}
+            {isLoading ? (
+              <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
+                <Loader2 className="w-8 h-8 mb-4 animate-spin" />
+                <p className="text-sm">Loading agent runs...</p>
+              </div>
+            ) : error ? (
+              <p className="text-sm text-destructive text-center py-12">
+                Failed to load agent runs from the backend.
+              </p>
+            ) : runs.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-12">
+                No agent runs recorded yet. Ask a question in Chat to see execution traces here.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <AnimatePresence mode="popLayout">
+                  {runs.map((run, index) => (
+                    <motion.div
+                      key={run.id}
+                      initial={{ opacity: 0, y: -10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.05 }}
                     >
-                      <CollapsibleTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          className="w-full justify-start p-4 h-auto bg-secondary/30 border border-border hover:bg-secondary/50 rounded-lg"
-                        >
-                          <div className="flex items-center justify-between w-full">
-                            <div className="flex items-center gap-3">
-                              <ChevronDown
-                                className={cn(
-                                  'w-4 h-4 transition-transform',
-                                  expandedRuns.has(run.id) && 'rotate-180'
-                                )}
-                              />
-                              <div className="text-left">
-                                <p className="text-sm font-medium line-clamp-1">
-                                  {run.query}
-                                </p>
-                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                  <Clock className="w-3 h-3" />
-                                  <span>{formatTime(run.startedAt)}</span>
-                                  {run.duration && (
-                                    <>
-                                      <span>•</span>
-                                      <span>{formatDuration(run.duration)}</span>
-                                    </>
+                      <Collapsible
+                        open={expandedRuns.has(run.id)}
+                        onOpenChange={() => toggleExpand(run.id)}
+                      >
+                        <CollapsibleTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            className="w-full justify-start p-4 h-auto bg-secondary/30 border border-border hover:bg-secondary/50 rounded-lg"
+                          >
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex items-center gap-3">
+                                <ChevronDown
+                                  className={cn(
+                                    'w-4 h-4 transition-transform',
+                                    expandedRuns.has(run.id) && 'rotate-180'
                                   )}
+                                />
+                                <div className="text-left">
+                                  <p className="text-sm font-medium line-clamp-1">
+                                    {run.query}
+                                  </p>
+                                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                    <Clock className="w-3 h-3" />
+                                    <span>{formatTime(run.startedAt)}</span>
+                                    {run.duration !== undefined && (
+                                      <>
+                                        <span>•</span>
+                                        <span>{formatDuration(run.duration)}</span>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
+                              {getStatusBadge(run.status)}
                             </div>
-                            {getStatusBadge(run.status)}
-                          </div>
-                        </Button>
-                      </CollapsibleTrigger>
+                          </Button>
+                        </CollapsibleTrigger>
 
-                      <CollapsibleContent>
-                        <div className="mt-2 ml-8 p-4 rounded-lg bg-background/50 border border-border">
-                          <div className="space-y-3">
-                            {run.stages.map((stage, stageIndex) => {
-                              const Icon = stageIcons[stage.name as keyof typeof stageIcons]
-                              const isActive = stage.status === 'running'
-                              const isCompleted = stage.status === 'completed'
-                              const isError = stage.status === 'error'
+                        <CollapsibleContent>
+                          <div className="mt-2 ml-8 p-4 rounded-lg bg-background/50 border border-border">
+                            {run.stages.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">
+                                No stage breakdown recorded for this run.
+                              </p>
+                            ) : (
+                              <div className="space-y-3">
+                                {run.stages.map((stage, stageIndex) => {
+                                  const Icon =
+                                    stageIcons[stage.name as keyof typeof stageIcons] ?? Search
+                                  const isActive = stage.status === 'running'
+                                  const isCompleted = stage.status === 'completed'
+                                  const isError = stage.status === 'error'
 
-                              return (
-                                <motion.div
-                                  key={stage.name}
-                                  initial={{ opacity: 0, x: -10 }}
-                                  animate={{ opacity: 1, x: 0 }}
-                                  transition={{ delay: stageIndex * 0.05 }}
-                                  className={cn(
-                                    'flex items-center gap-3 p-3 rounded-lg',
-                                    isActive && 'bg-primary/10 border border-primary/30',
-                                    isCompleted && 'bg-accent/5',
-                                    isError && 'bg-destructive/10'
-                                  )}
-                                >
-                                  <div
-                                    className={cn(
-                                      'w-8 h-8 rounded-lg flex items-center justify-center',
-                                      isActive && 'bg-primary text-primary-foreground',
-                                      isCompleted && 'bg-accent/20 text-accent',
-                                      isError && 'bg-destructive/20 text-destructive',
-                                      !isActive && !isCompleted && !isError && 'bg-muted text-muted-foreground'
-                                    )}
-                                  >
-                                    {isActive ? (
-                                      <Loader2 className="w-4 h-4 animate-spin" />
-                                    ) : (
-                                      <Icon className="w-4 h-4" />
-                                    )}
-                                  </div>
-                                  <div className="flex-1">
-                                    <p className="text-sm font-medium">{stage.name}</p>
-                                    {stage.details && (
-                                      <p className="text-xs text-muted-foreground">
-                                        {stage.details}
-                                      </p>
-                                    )}
-                                  </div>
-                                  {stage.duration && (
-                                    <span className="text-xs text-muted-foreground">
-                                      {formatDuration(stage.duration)}
-                                    </span>
-                                  )}
-                                </motion.div>
-                              )
-                            })}
+                                  return (
+                                    <motion.div
+                                      key={`${run.id}-${stage.name}-${stageIndex}`}
+                                      initial={{ opacity: 0, x: -10 }}
+                                      animate={{ opacity: 1, x: 0 }}
+                                      transition={{ delay: stageIndex * 0.05 }}
+                                      className={cn(
+                                        'flex items-center gap-3 p-3 rounded-lg',
+                                        isActive && 'bg-primary/10 border border-primary/30',
+                                        isCompleted && 'bg-accent/5',
+                                        isError && 'bg-destructive/10'
+                                      )}
+                                    >
+                                      <div
+                                        className={cn(
+                                          'w-8 h-8 rounded-lg flex items-center justify-center',
+                                          isActive && 'bg-primary text-primary-foreground',
+                                          isCompleted && 'bg-accent/20 text-accent',
+                                          isError && 'bg-destructive/20 text-destructive',
+                                          !isActive && !isCompleted && !isError && 'bg-muted text-muted-foreground'
+                                        )}
+                                      >
+                                        {isActive ? (
+                                          <Loader2 className="w-4 h-4 animate-spin" />
+                                        ) : (
+                                          <Icon className="w-4 h-4" />
+                                        )}
+                                      </div>
+                                      <div className="flex-1">
+                                        <p className="text-sm font-medium">{stage.name}</p>
+                                        {stage.details && (
+                                          <p className="text-xs text-muted-foreground">
+                                            {stage.details}
+                                          </p>
+                                        )}
+                                      </div>
+                                      {stage.duration !== undefined && (
+                                        <span className="text-xs text-muted-foreground">
+                                          {formatDuration(stage.duration)}
+                                        </span>
+                                      )}
+                                    </motion.div>
+                                  )
+                                })}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

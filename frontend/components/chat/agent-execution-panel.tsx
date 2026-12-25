@@ -80,7 +80,7 @@ export function AgentExecutionPanel({ stages, isRunning }: AgentExecutionPanelPr
                       >
                         {stage.name}
                       </p>
-                      {stage.duration && (
+                      {stage.duration !== undefined && stage.duration > 0 && (
                         <p className="text-xs text-muted-foreground">
                           {stage.duration}ms
                         </p>
