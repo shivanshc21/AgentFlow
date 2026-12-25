@@ -1,75 +1,215 @@
-from fastapi import APIRouter
-from fastapi import WebSocket
-from fastapi import WebSocketDisconnect
-import traceback
+import asyncio
+import json
+import logging
+import time
 
-from app.rag.retriever import retrieve_chunks
-from app.rag.generator import stream_response
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from app.db.document_repository import save_agent_run
+from app.llm.gemini_client import generate, generate_stream
+from app.rag.retriever import format_chunks, retrieve_chunks
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+def _extract_query(raw_message: str) -> str:
+    try:
+        payload = json.loads(raw_message)
+        if isinstance(payload, dict) and isinstance(payload.get("query"), str):
+            return payload["query"].strip()
+        if isinstance(payload, str):
+            return payload.strip()
+    except json.JSONDecodeError:
+        pass
+    return raw_message.strip()
 
 
 @router.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
-
-    print("🔵 WebSocket connection requested")
-
     await websocket.accept()
+    logger.info("WebSocket client connected")
 
-    print("🟢 WebSocket accepted")
+    loop = asyncio.get_running_loop()
 
     try:
-
         while True:
+            raw_message = await websocket.receive_text()
+            query = _extract_query(raw_message)
 
-            query = await websocket.receive_text()
+            if not query:
+                await websocket.send_json({"type": "error", "content": "Query cannot be empty"})
+                await websocket.send_json({"type": "end"})
+                continue
 
-            print(f"📩 Received query: {query}")
+            t_start = time.perf_counter()
+            stages: list[dict] = []
 
             try:
+                # 1. Retriever
+                await websocket.send_json({"type": "stage", "stage": "Retriever", "status": "running"})
+                t_ret = time.perf_counter()
+                results = await loop.run_in_executor(None, retrieve_chunks, query, 5)
+                chunks = format_chunks(results)
+                context_text = "\n\n".join(c["content"] for c in chunks)
+                ret_duration = int((time.perf_counter() - t_ret) * 1000)
+                stages.append({
+                    "name": "Retriever",
+                    "status": "completed",
+                    "duration": ret_duration,
+                    "details": f"Retrieved {len(chunks)} relevant chunks",
+                })
+                await websocket.send_json({
+                    "type": "stage",
+                    "stage": "Retriever",
+                    "status": "completed",
+                    "duration": ret_duration,
+                })
+                await websocket.send_json({"type": "chunks", "chunks": chunks})
 
-                print("🔍 Retrieving chunks...")
-                results = retrieve_chunks(query)
+                # 2. Planner
+                await websocket.send_json({"type": "stage", "stage": "Planner", "status": "running"})
+                t_plan = time.perf_counter()
+                plan_text = ""
+                plan_error: str | None = None
+                try:
+                    plan_prompt = f"Break this task into reasoning steps.\n\nQuestion:\n{query}\n"
+                    plan_text = await loop.run_in_executor(None, generate, plan_prompt, 2000)
+                except Exception as exc:
+                    plan_error = str(exc)
+                    plan_text = f"Error generating plan: {plan_error}"
+                plan_duration = int((time.perf_counter() - t_plan) * 1000)
+                stages.append({
+                    "name": "Planner",
+                    "status": "error" if plan_error else "completed",
+                    "duration": plan_duration,
+                    "details": plan_error or "Generated reasoning plan",
+                })
+                await websocket.send_json({
+                    "type": "stage",
+                    "stage": "Planner",
+                    "status": "error" if plan_error else "completed",
+                    "duration": plan_duration,
+                })
+                await websocket.send_json({"type": "plan", "content": plan_text})
 
-                print(f"✅ Retrieved {len(results)} chunks")
-
-                contexts = [row[0] for row in results]
-
-                print("🤖 Starting generation...")
-
-                stream = stream_response(
-                    query=query,
-                    contexts=contexts
+                # 3. Writer (streamed off the event loop)
+                await websocket.send_json({"type": "stage", "stage": "Writer", "status": "running"})
+                t_write = time.perf_counter()
+                writer_prompt = (
+                    f"Context:\n{context_text}\n\n"
+                    f"Plan:\n{plan_text}\n\n"
+                    f"Question:\n{query}\n\n"
+                    "Write final answer strictly grounded in the context.\n"
                 )
 
-                for chunk in stream:
+                queue: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
 
-                    print(f"📤 Sending chunk: {chunk[:50]}")
+                def _produce():
+                    try:
+                        for chunk in generate_stream(writer_prompt, 2000):
+                            loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
+                        loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+                    except Exception as exc:
+                        loop.call_soon_threadsafe(queue.put_nowait, ("error", str(exc)))
 
-                    await websocket.send_text(chunk)
+                producer_future = loop.run_in_executor(None, _produce)
+                stream_error: str | None = None
+                answer_parts: list[str] = []
 
-                print("✅ Generation completed")
+                while True:
+                    kind, payload = await queue.get()
+                    if kind == "chunk" and payload is not None:
+                        answer_parts.append(payload)
+                        await websocket.send_json({"type": "stream", "content": payload})
+                    elif kind == "error":
+                        stream_error = payload or "Streaming failed"
+                        await websocket.send_json({"type": "error", "content": stream_error})
+                        break
+                    else:
+                        break
 
-                await websocket.send_text("[END]")
+                await producer_future
+                full_answer = "".join(answer_parts)
+
+                write_duration = int((time.perf_counter() - t_write) * 1000)
+                stages.append({
+                    "name": "Writer",
+                    "status": "error" if stream_error else "completed",
+                    "duration": write_duration,
+                    "details": stream_error or f"Streamed {len(full_answer.split())} word response",
+                })
+                await websocket.send_json({
+                    "type": "stage",
+                    "stage": "Writer",
+                    "status": "error" if stream_error else "completed",
+                    "duration": write_duration,
+                })
+
+                # 4. Critic
+                critic_error: str | None = None
+                if stream_error:
+                    stages.append({
+                        "name": "Critic",
+                        "status": "pending",
+                        "duration": 0,
+                        "details": "Skipped due to writer error",
+                    })
+                    await websocket.send_json({
+                        "type": "stage",
+                        "stage": "Critic",
+                        "status": "pending",
+                        "duration": 0,
+                    })
+                else:
+                    await websocket.send_json({"type": "stage", "stage": "Critic", "status": "running"})
+                    t_crit = time.perf_counter()
+                    critique_text = ""
+                    try:
+                        critic_prompt = (
+                            "Check whether this answer contains hallucinations.\n\n"
+                            f"Context:\n{context_text}\n\n"
+                            f"Answer:\n{full_answer}\n\n"
+                            "Critique briefly.\n"
+                        )
+                        critique_text = await loop.run_in_executor(None, generate, critic_prompt, 2000)
+                    except Exception as exc:
+                        critic_error = str(exc)
+                        critique_text = f"Error generating critique: {critic_error}"
+                    crit_duration = int((time.perf_counter() - t_crit) * 1000)
+                    stages.append({
+                        "name": "Critic",
+                        "status": "error" if critic_error else "completed",
+                        "duration": crit_duration,
+                        "details": critic_error or "Verified answer against context",
+                    })
+                    await websocket.send_json({
+                        "type": "stage",
+                        "stage": "Critic",
+                        "status": "error" if critic_error else "completed",
+                        "duration": crit_duration,
+                    })
+                    await websocket.send_json({"type": "critique", "content": critique_text})
+
+                has_error = bool(plan_error or stream_error or critic_error)
+                try:
+                    save_agent_run(
+                        query,
+                        "failed" if has_error else "completed",
+                        int((time.perf_counter() - t_start) * 1000),
+                        stages,
+                    )
+                except Exception as log_err:
+                    logger.warning(f"Failed to persist WebSocket agent run: {log_err}")
+
+                await websocket.send_json({"type": "end"})
 
             except Exception as e:
-
-                print("❌ Query Processing Error")
-                print(str(e))
-                traceback.print_exc()
-
-                await websocket.send_text(
-                    f"Error: {str(e)}"
-                )
-
-                await websocket.send_text("[END]")
+                logger.exception("WebSocket query processing error")
+                await websocket.send_json({"type": "error", "content": str(e)})
+                await websocket.send_json({"type": "end"})
 
     except WebSocketDisconnect:
-
-        print("🔴 Client disconnected")
-
-    except Exception as e:
-
-        print("❌ WebSocket Error")
-        print(str(e))
-        traceback.print_exc()
+        logger.info("WebSocket client disconnected")
+    except Exception:
+        logger.exception("WebSocket error")

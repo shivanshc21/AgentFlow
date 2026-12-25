@@ -30,8 +30,3 @@ pgvector
 # Task Queue
 celery>=5.3.0
 redis>=4.0.0
-
-ollama
-
-celery
-redis
