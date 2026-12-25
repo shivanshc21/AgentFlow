@@ -1,0 +1,40 @@
+<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="af-bg" x1="12" y1="8" x2="168" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7B61FF"/>
+      <stop offset="52%" stop-color="#4A86F7"/>
+      <stop offset="100%" stop-color="#06B6E8"/>
+    </linearGradient>
+    <radialGradient id="af-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(46 34) rotate(42) scale(130)">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      .ring { stroke: #FFFFFF; stroke-opacity: 0.22; }
+      @media (prefers-color-scheme: light) {
+        .ring { stroke: #2D2654; stroke-opacity: 0.10; }
+      }
+    </style>
+  </defs>
+
+  <!-- Rounded app tile matching AgentFlow's primary -> accent gradient -->
+  <rect x="4" y="4" width="172" height="172" rx="40" fill="url(#af-bg)"/>
+  <rect x="4" y="4" width="172" height="172" rx="40" fill="url(#af-glow)"/>
+  <rect class="ring" x="5.5" y="5.5" width="169" height="169" rx="38.5" stroke-width="3"/>
+
+  <!-- Bold Workflow mark (Retriever -> Planner -> Writer -> Critic) -->
+  <g stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top-left node -->
+    <rect x="38" y="38" width="44" height="44" rx="11" fill="#FFFFFF" fill-opacity="0.16"/>
+    <!-- Curved connector path -->
+    <path d="M60 82V104C60 112.837 67.1634 120 76 120H98"/>
+    <!-- Bottom-right node -->
+    <rect x="98" y="98" width="44" height="44" rx="11" fill="#FFFFFF" fill-opacity="0.16"/>
+  </g>
+
+  <!-- Subtle AI spark accent (top-right) -->
+  <path
+    d="M127 38C127 49.5 130.5 53 142 53C130.5 53 127 56.5 127 68C127 56.5 123.5 53 112 53C123.5 53 127 49.5 127 38Z"
+    fill="#FFFFFF"
+  />
+</svg>
