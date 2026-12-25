@@ -8,8 +8,12 @@ export interface AppSettings {
 
 const STORAGE_KEY = 'agentflow_settings'
 
+const DEFAULT_API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
+
 export const DEFAULT_SETTINGS: AppSettings = {
-  apiUrl: 'http://127.0.0.1:8000',
+  apiUrl: DEFAULT_API_URL,
   darkMode: true,
   notifications: true,
   autoSave: true,

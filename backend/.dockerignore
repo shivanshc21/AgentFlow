@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+.env.*
+uploads/
+venv/
+.venv/
+.pytest_cache/
+.mypy_cache/
+*.log
+*.db
+.git
+.gitignore
+pyrefly.toml

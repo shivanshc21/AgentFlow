@@ -1,6 +1,5 @@
 from datetime import timezone
 from pathlib import Path
-import shutil
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
@@ -12,6 +11,7 @@ from app.db.document_repository import (
     get_agent_runs,
     get_dashboard_stats,
     save_document,
+    save_document_blob,
 )
 from app.worker.tasks import process_document
 
@@ -19,6 +19,7 @@ router = APIRouter()
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 
 
 @router.post("/upload")
@@ -31,20 +32,21 @@ async def upload_pdf(file: UploadFile):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
     try:
-        doc_id = save_document(safe_name, size=0)
+        file_bytes = await file.read()
+        file_size = len(file_bytes)
+        if file_size == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        if file_size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File exceeds 25 MB limit")
+
+        doc_id = save_document(safe_name, size=file_size)
         filepath = UPLOAD_DIR / f"{doc_id}_{safe_name}"
 
         with open(filepath, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            buffer.write(file_bytes)
 
-        file_size = filepath.stat().st_size
-
-        with engine.connect() as conn:
-            conn.execute(
-                text("UPDATE documents SET size = :size WHERE id = :doc_id"),
-                {"size": file_size, "doc_id": doc_id},
-            )
-            conn.commit()
+        # Persist temporarily in Postgres so remote Celery workers can read it without a shared volume
+        save_document_blob(doc_id, file_bytes)
 
         process_document.delay(str(filepath), doc_id=doc_id, filename=safe_name)
 
@@ -55,6 +57,8 @@ async def upload_pdf(file: UploadFile):
             "message": "Document uploaded successfully",
             "status": "processing",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 

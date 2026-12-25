@@ -29,6 +29,33 @@ def save_document(filename: str, size: int = 0) -> int:
     return int(doc_id)
 
 
+def save_document_blob(doc_id: int, data: bytes) -> None:
+    sql = text("""
+        INSERT INTO document_blobs (document_id, data)
+        VALUES (:doc_id, :data)
+        ON CONFLICT (document_id) DO UPDATE SET data = EXCLUDED.data
+    """)
+    with engine.connect() as conn:
+        conn.execute(sql, {"doc_id": doc_id, "data": data})
+        conn.commit()
+
+
+def get_document_blob(doc_id: int) -> Optional[bytes]:
+    sql = text("SELECT data FROM document_blobs WHERE document_id = :doc_id")
+    with engine.connect() as conn:
+        row = conn.execute(sql, {"doc_id": doc_id}).fetchone()
+    if not row or row[0] is None:
+        return None
+    return bytes(row[0])
+
+
+def delete_document_blob(doc_id: int) -> None:
+    sql = text("DELETE FROM document_blobs WHERE document_id = :doc_id")
+    with engine.connect() as conn:
+        conn.execute(sql, {"doc_id": doc_id})
+        conn.commit()
+
+
 def update_document_status(
     doc_id: int,
     status: str,

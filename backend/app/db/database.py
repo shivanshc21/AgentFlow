@@ -13,6 +13,10 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL environment variable is not set")
 
+# SQLAlchemy 2.x requires 'postgresql://' instead of legacy 'postgres://'
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
 engine = create_engine(DATABASE_URL)
 
 Base = declarative_base()
@@ -86,6 +90,15 @@ def init_db():
                     started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     duration_ms INTEGER,
                     stages JSONB DEFAULT '[]'::jsonb
+                );
+            """))
+
+            # Temporary PDF blob storage so separate API & Celery containers work without shared disk
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS document_blobs (
+                    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+                    data BYTEA NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
             """))
 

@@ -83,7 +83,7 @@ export default function SettingsPage() {
                     onChange={(e) =>
                       setSettings({ ...settings, apiUrl: e.target.value })
                     }
-                    placeholder="http://127.0.0.1:8000"
+                    placeholder={DEFAULT_SETTINGS.apiUrl}
                     className="bg-secondary/50"
                   />
                   <p className="text-xs text-muted-foreground">
